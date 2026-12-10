@@ -160,8 +160,10 @@ export default function AdminPage() {
 
     generando.current = true;
     try {
-      const administrador = estadoJuego?.administrador || localStorage.getItem("administrador-seguimiento") || uuidv4();
-      localStorage.setItem("administrador-seguimiento", administrador);
+      let administrador = estadoJuego?.administrador;
+      try { administrador ||= localStorage.getItem("administrador-seguimiento") ?? undefined; } catch { /* Almacenamiento local opcional. */ }
+      administrador ||= uuidv4();
+      try { localStorage.setItem("administrador-seguimiento", administrador); } catch { /* El JSON conserva la clave. */ }
       const espacio = await claveRecibo(administrador);
       const sorteoId = uuidv4();
       const resultadosCompletos: Resultado[] = parciales.map((r) => {
@@ -182,12 +184,6 @@ export default function AdminPage() {
         return { ...r, token, linkCliente: link, dadorGrupo: dador?.grupo };
       });
 
-      const claves = await Promise.all(resultadosCompletos.map(r => claveRecibo(r.token)));
-      const respuesta = await fetch("/api/aperturas", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ espacio, administrador, sorteo: sorteoId, claves }),
-      });
-      if (!respuesta.ok) throw new Error((await respuesta.json()).error);
       const estado: EstadoJuego = {
         administrador,
         espacio,
@@ -199,6 +195,23 @@ export default function AdminPage() {
         creado: new Date().toISOString(),
       };
 
+      let aviso = "";
+      try {
+        localStorage.setItem("ultimo-sorteo", JSON.stringify(estado));
+      } catch {
+        aviso = "Descarga el JSON para conservar este sorteo.";
+      }
+      try {
+        const claves = await Promise.all(resultadosCompletos.map(r => claveRecibo(r.token)));
+        const respuesta = await fetch("/api/aperturas", {
+          method: "POST", signal: AbortSignal.timeout(8000), headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ espacio, administrador, sorteo: sorteoId, claves }),
+        });
+        if (!respuesta.ok) throw new Error((await respuesta.json()).error);
+      } catch {
+        aviso += " El sorteo está listo. No se confirmó el seguimiento de aperturas.";
+      }
+      setError(aviso.trim() || null);
       setVisibleId(null);
       setAvisoAperturas("Consultando aperturas…");
       setMostrarAsignaciones(false);
@@ -226,9 +239,9 @@ export default function AdminPage() {
     URL.revokeObjectURL(url);
   };
 
-  const importarJSON = () => {
+  const importarJSON = (texto = jsonImportText) => {
     try {
-      const estado: EstadoJuego = JSON.parse(jsonImportText);
+      const estado: EstadoJuego = JSON.parse(texto);
       if (!estado.config || !Array.isArray(estado.participantes) || !Array.isArray(estado.resultados)
           || !Array.isArray(estado.asignacionesForzadas)) throw new Error("Formato de partida inválido");
       setConfig(estado.config);
@@ -334,6 +347,13 @@ export default function AdminPage() {
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-[#111118] border border-white/10 rounded-2xl p-6 w-full max-w-lg shadow-2xl">
             <h2 className="text-lg font-bold mb-3 text-amber-400">📂 Cargar partida guardada</h2>
+            <button type="button" className="mb-3 text-sm text-amber-300 underline" onClick={() => {
+              try {
+                const respaldo = localStorage.getItem("ultimo-sorteo");
+                if (respaldo) importarJSON(respaldo);
+                else { setMostrarImport(false); setError("Este navegador todavía no tiene un sorteo guardado."); }
+              } catch { setMostrarImport(false); setError("No se pudo leer el respaldo local."); }
+            }}>Recuperar último sorteo de este navegador</button>
             <textarea
               className="w-full h-48 bg-black/50 border border-white/10 rounded-xl p-3 text-xs text-green-400 font-mono focus:outline-none focus:border-amber-400/50 resize-none"
               placeholder="Pega aquí el contenido de tu archivo amigo_secreto.json..."
@@ -341,7 +361,7 @@ export default function AdminPage() {
               onChange={(e) => setJsonImportText(e.target.value)}
             />
             <div className="flex gap-3 mt-4">
-              <button onClick={importarJSON} className="flex-1 py-2.5 bg-amber-400 text-black font-bold rounded-xl hover:bg-amber-300 transition-colors">Cargar</button>
+              <button onClick={() => importarJSON()} className="flex-1 py-2.5 bg-amber-400 text-black font-bold rounded-xl hover:bg-amber-300 transition-colors">Cargar</button>
               <button onClick={() => setMostrarImport(false)} className="flex-1 py-2.5 border border-white/20 rounded-xl hover:border-white/40 transition-colors">Cancelar</button>
             </div>
           </div>
