@@ -45,7 +45,7 @@ export async function seguimientoActual(body: Consulta, headers: Record<string, 
     const escritura = await fetch(`https://vercel.com/api/blob/?${new URLSearchParams({ pathname: path })}`, {
       method: "PUT", cache: "no-store", headers: { ...headers, "x-vercel-blob-access": "private",
         "x-add-random-suffix": "0", "x-content-type": "application/json",
-        "x-allow-overwrite": etag ? "1" : "0", ...(etag ? { "x-if-match": etag } : {}) },
+        "x-allow-overwrite": administrador || etag ? "1" : "0", ...(!administrador && etag ? { "x-if-match": etag } : {}) },
       body: JSON.stringify(registro),
     });
     if (escritura.ok) return Response.json({ ok: true, total: Object.values(registro.aperturas).filter(Boolean).length });
