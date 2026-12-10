@@ -8,9 +8,10 @@ export async function enviarAlertaTelegram(
   evento: EventoAcceso,
   chartBase64?: string
 ): Promise<void> {
-  const porcentaje = Math.round(
+  const hayTotales = evento.totalParticipantes > 0 && evento.totalAbiertos >= 0 && evento.totalAbiertos <= evento.totalParticipantes;
+  const porcentaje = hayTotales ? Math.round(
     (evento.totalAbiertos / evento.totalParticipantes) * 100
-  );
+  ) : 0;
 
   const progreso = generarBarraProgreso(porcentaje);
 
@@ -23,10 +24,10 @@ export async function enviarAlertaTelegram(
 📱 *Dispositivo:* ${escapeMarkdown(parsearDispositivo(evento.userAgent))}
 🕐 *Hora:* ${new Date(evento.timestamp).toLocaleString("es-HN", { timeZone: "America/Tegucigalpa" })}
 
-📊 *PROGRESO DEL JUEGO*
+${hayTotales ? `📊 *PROGRESO DEL JUEGO*
 ${progreso} ${porcentaje}%
 ✅ Abiertos: ${evento.totalAbiertos}/${evento.totalParticipantes}
-⏳ Pendientes: ${evento.totalParticipantes - evento.totalAbiertos}
+⏳ Pendientes: ${evento.totalParticipantes - evento.totalAbiertos}` : ""}
 `.trim();
 
   // Send text message

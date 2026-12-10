@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { v4 as uuidv4 } from "uuid";
 import {
   Participante,
@@ -11,6 +11,9 @@ import {
 } from "@/lib/types";
 import { realizarSorteo, construirResultados } from "@/lib/sorteo";
 import { construirLinkCliente } from "@/lib/cripto";
+
+import { revisarSorteo } from "@/lib/revision";
+import { claveRecibo } from "@/lib/recibo";
 
 type Paso = "config" | "participantes" | "sorteo" | "resultado";
 
@@ -52,6 +55,8 @@ export default function AdminPage() {
   // Results
   const [resultados, setResultados] = useState<Resultado[]>([]);
   const [mostrarAsignaciones, setMostrarAsignaciones] = useState(false);
+  const [visibleId, setVisibleId] = useState<string | null>(null);
+  const [avisoAperturas, setAvisoAperturas] = useState("Consultando aperturas…");
   const [estadoJuego, setEstadoJuego] = useState<EstadoJuego | null>(null);
   const [copiado, setCopiado] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -151,9 +156,12 @@ export default function AdminPage() {
 
     const parciales = construirResultados(res.asignaciones, participantes);
 
+    const sorteoId = uuidv4();
     const resultadosCompletos: Resultado[] = parciales.map((r) => {
       const dador = participantes.find((p) => p.id === r.dadorId);
       const payload = {
+        sorteoId,
+        totalParticipantes: participantes.length,
         dadorNombre: r.dadorNombre,
         receptorNombre: r.receptorNombre,
         titulo: config.titulo,
@@ -167,6 +175,7 @@ export default function AdminPage() {
     });
 
     const estado: EstadoJuego = {
+      sorteoId,
       config,
       participantes,
       asignacionesForzadas: forzadas,
@@ -174,6 +183,8 @@ export default function AdminPage() {
       creado: new Date().toISOString(),
     };
 
+    setVisibleId(null);
+    setAvisoAperturas("Consultando aperturas…");
     setMostrarAsignaciones(false);
     setResultados(resultadosCompletos);
     setEstadoJuego(estado);
@@ -183,7 +194,7 @@ export default function AdminPage() {
   // ── Export / Import ──────────────────────────────────────
   const descargarJSON = () => {
     if (!estadoJuego) return;
-    const blob = new Blob([JSON.stringify(estadoJuego, null, 2)], {
+    const blob = new Blob([JSON.stringify({ ...estadoJuego, resultados }, null, 2)], {
       type: "application/json",
     });
     const url = URL.createObjectURL(blob);
@@ -197,9 +208,13 @@ export default function AdminPage() {
   const importarJSON = () => {
     try {
       const estado: EstadoJuego = JSON.parse(jsonImportText);
+      if (!estado.config || !Array.isArray(estado.participantes) || !Array.isArray(estado.resultados)
+          || !Array.isArray(estado.asignacionesForzadas)) throw new Error("Formato de partida inválido");
       setConfig(estado.config);
       setParticipantes(estado.participantes);
       setForzadas(estado.asignacionesForzadas);
+      setVisibleId(null);
+      setAvisoAperturas("Consultando aperturas…");
       setMostrarAsignaciones(false);
       setResultados(estado.resultados);
       setEstadoJuego(estado);
@@ -216,6 +231,37 @@ export default function AdminPage() {
     setCopiado(id);
     setTimeout(() => setCopiado(null), 2000);
   };
+
+  useEffect(() => {
+    if (!estadoJuego || paso !== "resultado") return;
+    const juego = estadoJuego;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function sincronizar() {
+      try {
+        const claves = await Promise.all(juego.resultados.map(r => claveRecibo(r.token)));
+        const response = await fetch("/api/aperturas", {
+          method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
+          body: JSON.stringify({ sorteo: juego.sorteoId ?? "anterior", claves }),
+        });
+        const data = await response.json();
+        if (controller.signal.aborted) return;
+        if (!response.ok) throw new Error(data.error);
+        const fechas = new Map(juego.resultados.map((r, i) => [r.dadorId, data.aperturas[claves[i]] as string | undefined]));
+        setResultados(prev => prev.map(r => {
+          const fecha = fechas.get(r.dadorId);
+          return fecha ? { ...r, abierto: true, ultimoAcceso: fecha } : r;
+        }));
+        setAvisoAperturas("");
+      } catch (error) {
+        if (!controller.signal.aborted) setAvisoAperturas(error instanceof Error ? error.message : "Sin conexión");
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(sincronizar, 30000);
+      }
+    }
+    void sincronizar();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [estadoJuego, paso]);
 
   const abiertos = resultados.filter((r) => r.abierto).length;
 
@@ -611,7 +657,7 @@ export default function AdminPage() {
                   type="button"
                   aria-pressed={mostrarAsignaciones}
                   aria-label="Ver asignaciones"
-                  onClick={() => setMostrarAsignaciones(visible => !visible)}
+                  onClick={() => { setVisibleId(null); setMostrarAsignaciones(visible => !visible); }}
                   className="text-xs px-3 py-2 border border-white/20 rounded-xl hover:border-amber-400/50 hover:text-amber-400 transition-colors"
                 >
                   <span aria-hidden="true">👁️</span> {mostrarAsignaciones ? "Ocultar asignaciones" : "Ver asignaciones"}
@@ -626,12 +672,27 @@ export default function AdminPage() {
               <p className="text-amber-300/60 mt-1 text-xs">Este archivo es tu respaldo. Si el servidor se reinicia, cárgalo y los links seguirán funcionando.</p>
             </div>
 
+            {estadoJuego && (
+              <section className="rounded-2xl border border-white/10 p-4">
+                <h3 className="font-bold mb-2">Verificación sin spoilers</h3>
+                {revisarSorteo(estadoJuego).map(regla => (
+                  <p key={regla.texto} className={regla.ok ? "text-green-400 text-sm" : "text-amber-300 text-sm"}>
+                    {regla.ok ? "✓" : "⚠ Revisar ·"} {regla.texto}
+                  </p>
+                ))}
+              </section>
+            )}
+
             {/* Progress */}
             <div className="bg-white/5 rounded-2xl p-4 border border-white/10">
               <div className="flex justify-between text-xs text-white/40 mb-2">
-                <span>Progreso de apertura</span>
+                <span>Progreso de apertura · {abiertos} abiertos · {resultados.length - abiertos} por confirmar</span>
                 <span>{Math.round((abiertos / resultados.length) * 100)}%</span>
               </div>
+              {estadoJuego && !estadoJuego.sorteoId && (
+                <p className="text-xs text-white/60 mb-2">En partidas anteriores se cuentan las aperturas guardadas en el JSON y las registradas desde la actualización.</p>
+              )}
+              {avisoAperturas && <p role="status" className="text-xs text-amber-300 mb-2">Seguimiento: {avisoAperturas}</p>}
               <div className="h-2 bg-white/10 rounded-full overflow-hidden">
                 <div className="h-full bg-amber-400 rounded-full transition-all" style={{ width: `${(abiertos / resultados.length) * 100}%` }} />
               </div>
@@ -647,7 +708,7 @@ export default function AdminPage() {
                   </div>
                   <div className="space-y-2">
                     {lista.map((r) => (
-                      <ResultadoRow key={r.dadorId} r={r} mostrarAsignacion={mostrarAsignaciones} copiado={copiado} onCopiar={copiarLink} />
+                      <ResultadoRow key={r.dadorId} r={r} mostrarAsignacion={mostrarAsignaciones || visibleId === r.dadorId} alternar={mostrarAsignaciones ? undefined : () => setVisibleId(id => id === r.dadorId ? null : r.dadorId)} sincronizado={!avisoAperturas} copiado={copiado} onCopiar={copiarLink} />
                     ))}
                   </div>
                 </div>
@@ -655,7 +716,7 @@ export default function AdminPage() {
             ) : (
               <div className="space-y-2">
                 {resultados.map((r) => (
-                  <ResultadoRow key={r.dadorId} r={r} mostrarAsignacion={mostrarAsignaciones} copiado={copiado} onCopiar={copiarLink} />
+                  <ResultadoRow key={r.dadorId} r={r} mostrarAsignacion={mostrarAsignaciones || visibleId === r.dadorId} alternar={mostrarAsignaciones ? undefined : () => setVisibleId(id => id === r.dadorId ? null : r.dadorId)} sincronizado={!avisoAperturas} copiado={copiado} onCopiar={copiarLink} />
                 ))}
               </div>
             )}
@@ -709,11 +770,15 @@ function ParticipanteRow({
 function ResultadoRow({
   r,
   mostrarAsignacion,
+  alternar,
+  sincronizado,
   copiado,
   onCopiar,
 }: {
   r: Resultado;
   mostrarAsignacion: boolean;
+  alternar?: () => void;
+  sincronizado: boolean;
   copiado: string | null;
   onCopiar: (link: string, id: string) => void;
 }) {
@@ -737,7 +802,13 @@ function ResultadoRow({
         {r.abierto ? (
           <span className="text-xs px-2 py-1 bg-green-500/20 text-green-400 rounded-full border border-green-500/20">✓ Abierto</span>
         ) : (
-          <span className="text-xs px-2 py-1 bg-white/5 text-white/25 rounded-full border border-white/10">Pendiente</span>
+          <span className="text-xs px-2 py-1 bg-white/5 text-white/25 rounded-full border border-white/10">{sincronizado ? "Pendiente" : "Sin confirmar"}</span>
+        )}
+        {alternar && (
+          <button type="button" aria-label={`Ver asignación de ${r.dadorNombre}`} aria-pressed={mostrarAsignacion}
+            onClick={alternar} className="text-xs px-3 py-1.5 rounded-lg border border-white/20 hover:text-amber-400">
+            👁️ {mostrarAsignacion ? "Ocultar" : "Ver"}
+          </button>
         )}
         <button
           onClick={() => onCopiar(r.linkCliente, r.dadorId)}
