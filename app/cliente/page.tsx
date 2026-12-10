@@ -52,8 +52,9 @@ export default function ClientePage() {
       const clave = await claveRecibo(tokenRef.current);
       const response = await fetch("/api/aperturas", {
         method: "POST", headers: { "Content-Type": "application/json" }, keepalive: true, signal: AbortSignal.timeout(8000),
-        body: JSON.stringify({ sorteo: p.sorteoId ?? "anterior", clave }),
+        body: JSON.stringify({ espacio: p.espacio, sorteo: p.sorteoId ?? "anterior", clave }),
       });
+      if (response.status === 410) return;
       if (!response.ok) throw new Error("recibo");
       return (await response.json()).total;
     } catch {

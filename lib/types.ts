@@ -33,6 +33,8 @@ export interface ConfigJuego {
 }
 
 export interface EstadoJuego {
+  administrador?: string;
+  espacio?: string;
   sorteoId?: string;
   config: ConfigJuego;
   participantes: Participante[];
@@ -42,6 +44,7 @@ export interface EstadoJuego {
 }
 
 export interface PayloadCliente {
+  espacio?: string;
   sorteoId?: string;
   totalParticipantes?: number;
   dadorNombre: string;

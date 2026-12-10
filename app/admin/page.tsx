@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { v4 as uuidv4 } from "uuid";
 import {
   Participante,
@@ -138,7 +138,9 @@ export default function AdminPage() {
   };
 
   // ── Draw ─────────────────────────────────────────────────
-  const realizarSorteoHandler = useCallback(() => {
+  const generando = useRef(false);
+  const realizarSorteoHandler = useCallback(async () => {
+    if (generando.current) return;
     setError(null);
     if (participantes.length < 2) {
       setError("Necesitas al menos 2 participantes.");
@@ -156,40 +158,59 @@ export default function AdminPage() {
 
     const parciales = construirResultados(res.asignaciones, participantes);
 
-    const sorteoId = uuidv4();
-    const resultadosCompletos: Resultado[] = parciales.map((r) => {
-      const dador = participantes.find((p) => p.id === r.dadorId);
-      const payload = {
+    generando.current = true;
+    try {
+      const administrador = estadoJuego?.administrador || localStorage.getItem("administrador-seguimiento") || uuidv4();
+      localStorage.setItem("administrador-seguimiento", administrador);
+      const espacio = await claveRecibo(administrador);
+      const sorteoId = uuidv4();
+      const resultadosCompletos: Resultado[] = parciales.map((r) => {
+        const dador = participantes.find((p) => p.id === r.dadorId);
+        const payload = {
+          espacio,
+          sorteoId,
+          totalParticipantes: participantes.length,
+          dadorNombre: r.dadorNombre,
+          receptorNombre: r.receptorNombre,
+          titulo: config.titulo,
+          mensaje: config.mensaje,
+          presupuesto: config.presupuesto,
+          fechaEvento: config.fechaEvento,
+          dadorId: r.dadorId,
+        };
+        const { link, token } = construirLinkCliente(baseUrl, payload);
+        return { ...r, token, linkCliente: link, dadorGrupo: dador?.grupo };
+      });
+
+      const claves = await Promise.all(resultadosCompletos.map(r => claveRecibo(r.token)));
+      const respuesta = await fetch("/api/aperturas", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ espacio, administrador, sorteo: sorteoId, claves }),
+      });
+      if (!respuesta.ok) throw new Error((await respuesta.json()).error);
+      const estado: EstadoJuego = {
+        administrador,
+        espacio,
         sorteoId,
-        totalParticipantes: participantes.length,
-        dadorNombre: r.dadorNombre,
-        receptorNombre: r.receptorNombre,
-        titulo: config.titulo,
-        mensaje: config.mensaje,
-        presupuesto: config.presupuesto,
-        fechaEvento: config.fechaEvento,
-        dadorId: r.dadorId,
+        config,
+        participantes,
+        asignacionesForzadas: forzadas,
+        resultados: resultadosCompletos,
+        creado: new Date().toISOString(),
       };
-      const { link, token } = construirLinkCliente(baseUrl, payload);
-      return { ...r, token, linkCliente: link, dadorGrupo: dador?.grupo };
-    });
 
-    const estado: EstadoJuego = {
-      sorteoId,
-      config,
-      participantes,
-      asignacionesForzadas: forzadas,
-      resultados: resultadosCompletos,
-      creado: new Date().toISOString(),
-    };
-
-    setVisibleId(null);
-    setAvisoAperturas("Consultando aperturas…");
-    setMostrarAsignaciones(false);
-    setResultados(resultadosCompletos);
-    setEstadoJuego(estado);
-    setPaso("resultado");
-  }, [participantes, forzadas, config]);
+      setVisibleId(null);
+      setAvisoAperturas("Consultando aperturas…");
+      setMostrarAsignaciones(false);
+      setResultados(resultadosCompletos);
+      setEstadoJuego(estado);
+      setPaso("resultado");
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "No se pudo iniciar el seguimiento.");
+    } finally {
+      generando.current = false;
+    }
+  }, [participantes, forzadas, config, estadoJuego]);
 
   // ── Export / Import ──────────────────────────────────────
   const descargarJSON = () => {
@@ -242,7 +263,7 @@ export default function AdminPage() {
         const claves = await Promise.all(juego.resultados.map(r => claveRecibo(r.token)));
         const response = await fetch("/api/aperturas", {
           method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
-          body: JSON.stringify({ sorteo: juego.sorteoId ?? "anterior", claves }),
+          body: JSON.stringify({ espacio: juego.espacio, sorteo: juego.sorteoId ?? "anterior", claves }),
         });
         const data = await response.json();
         if (controller.signal.aborted) return;
