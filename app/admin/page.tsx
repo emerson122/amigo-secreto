@@ -56,6 +56,9 @@ export default function AdminPage() {
   const [resultados, setResultados] = useState<Resultado[]>([]);
   const [mostrarAsignaciones, setMostrarAsignaciones] = useState(false);
   const [visibleId, setVisibleId] = useState<string | null>(null);
+  const [solicitudDeSincronizacion, solicitarSincronizacion] = useState(0);
+  const [sincronizando, setSincronizando] = useState(false);
+  const [horaDeConsulta, setHoraDeConsulta] = useState("");
   const [avisoAperturas, setAvisoAperturas] = useState("Consultando aperturas…");
   const [estadoJuego, setEstadoJuego] = useState<EstadoJuego | null>(null);
   const [copiado, setCopiado] = useState<string | null>(null);
@@ -271,11 +274,13 @@ export default function AdminPage() {
     const juego = estadoJuego;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    setHoraDeConsulta("");
     async function sincronizar() {
+      setSincronizando(true);
       try {
         const claves = await Promise.all(juego.resultados.map(r => claveRecibo(r.token)));
         const response = await fetch("/api/aperturas", {
-          method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
+          method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
           body: JSON.stringify({ espacio: juego.espacio, sorteo: juego.sorteoId ?? "anterior", claves }),
         });
         const data = await response.json();
@@ -286,16 +291,20 @@ export default function AdminPage() {
           const fecha = fechas.get(r.dadorId);
           return fecha ? { ...r, abierto: true, ultimoAcceso: fecha } : r;
         }));
+        setHoraDeConsulta(new Date().toLocaleTimeString("es-HN"));
         setAvisoAperturas("");
       } catch (error) {
         if (!controller.signal.aborted) setAvisoAperturas(error instanceof Error ? error.message : "Sin conexión");
       } finally {
-        if (!controller.signal.aborted) timer = setTimeout(sincronizar, 30000);
+        if (!controller.signal.aborted) {
+          setSincronizando(false);
+          timer = setTimeout(sincronizar, 30000);
+        }
       }
     }
     void sincronizar();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [estadoJuego, paso]);
+  }, [estadoJuego, paso, solicitudDeSincronizacion]);
 
   const abiertos = resultados.filter((r) => r.abierto).length;
 
@@ -729,6 +738,16 @@ export default function AdminPage() {
               <div className="flex justify-between text-xs text-white/40 mb-2">
                 <span>Progreso de apertura · {abiertos} abiertos · {resultados.length - abiertos} por confirmar</span>
                 <span>{Math.round((abiertos / resultados.length) * 100)}%</span>
+              </div>
+              <div className="mb-3 flex flex-wrap items-center gap-3">
+                <button type="button" disabled={sincronizando}
+                  onClick={() => solicitarSincronizacion(n => n + 1)}
+                  className="rounded-xl border border-white/20 px-3 py-2 text-xs hover:border-amber-400/50 hover:text-amber-400 disabled:opacity-50">
+                  {sincronizando ? "Sincronizando…" : "↻ Sincronizar aperturas"}
+                </button>
+                <span role="status" className="text-xs text-white/60">
+                  {horaDeConsulta && `Última sincronización: ${horaDeConsulta}`}
+                </span>
               </div>
               {estadoJuego && !estadoJuego.sorteoId && (
                 <p className="text-xs text-white/60 mb-2">En partidas anteriores se cuentan las aperturas guardadas en el JSON y las registradas desde la actualización.</p>
