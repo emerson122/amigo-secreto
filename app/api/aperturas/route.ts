@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 
+import { seguimientoActual } from "@/lib/seguimiento";
+
 const api = "https://vercel.com/api/blob";
 const claveValida = /^[a-f0-9]{64}$/;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -32,6 +34,7 @@ export async function POST(req: Request) {
   };
   const prefix = `aperturas/${sorteo}/`;
   try {
+    if (body.espacio !== undefined) return await seguimientoActual(body, headers);
     if (registrar) {
       const params = new URLSearchParams({ pathname: prefix + clave });
       const response = await fetch(`${api}/?${params}`, {

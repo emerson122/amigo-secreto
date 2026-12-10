@@ -15,7 +15,6 @@ export default function ClientePage() {
   const [presionando, setPresionando] = useState(false);
   const [progreso, setProgreso] = useState(0);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const [falloRecibo, setFalloRecibo] = useState(false);
   const tokenRef = useRef("");
   const notificado = useRef(false);
 
@@ -48,18 +47,18 @@ export default function ClientePage() {
     setEstado("valido");
   }, []);
 
-  async function registrar(p: PayloadCliente): Promise<number | undefined> {
-    setFalloRecibo(false);
+  async function registrar(p: PayloadCliente, reintentar = true): Promise<number | undefined> {
     try {
       const clave = await claveRecibo(tokenRef.current);
       const response = await fetch("/api/aperturas", {
         method: "POST", headers: { "Content-Type": "application/json" }, keepalive: true, signal: AbortSignal.timeout(8000),
-        body: JSON.stringify({ sorteo: p.sorteoId ?? "anterior", clave }),
+        body: JSON.stringify({ espacio: p.espacio, sorteo: p.sorteoId ?? "anterior", clave }),
       });
+      if (response.status === 410) return;
       if (!response.ok) throw new Error("recibo");
       return (await response.json()).total;
     } catch {
-      setFalloRecibo(true);
+      if (reintentar) window.setTimeout(() => void registrar(p, false), 5000);
     }
   }
 
@@ -163,11 +162,6 @@ export default function ClientePage() {
           )}
         </div>
 
-        {falloRecibo && payload && (
-          <button onClick={() => void registrar(payload)} className="text-xs text-amber-300 underline">
-            No se confirmó tu apertura. Reintentar
-          </button>
-        )}
         {/* Gift card */}
         <div className="relative w-72 h-72">
           {/* Base: always the gift */}
