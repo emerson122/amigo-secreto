@@ -14,12 +14,21 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Consulta inválida" }, { status: 400 });
   }
 
-  const token = process.env.BLOB_READ_WRITE_TOKEN;
-  if (!token) return NextResponse.json({ error: "Falta conectar Vercel Blob privado." }, { status: 503 });
+  const contextKey = Symbol.for("@vercel/request-context");
+  const runtime = globalThis as typeof globalThis & {
+    [contextKey]?: { get(): { headers?: Record<string, string> } | undefined };
+  };
+  const store = process.env.BLOB_STORE_ID?.replace(/^store_/, "");
+  const oidc = store && (runtime[contextKey]?.get()?.headers?.["x-vercel-oidc-token"]
+    || process.env.VERCEL_OIDC_TOKEN);
+  const legacy = process.env.BLOB_READ_WRITE_TOKEN;
+  const token = oidc || legacy;
+  const storeId = oidc ? store : legacy?.split("_")[3];
+  if (!token || !storeId) return NextResponse.json({ error: "Falta conectar Vercel Blob privado." }, { status: 503 });
   const headers = {
     authorization: `Bearer ${token}`,
     "x-api-version": "13",
-    "x-vercel-blob-store-id": token.split("_")[3],
+    "x-vercel-blob-store-id": storeId,
   };
   const prefix = `aperturas/${sorteo}/`;
   try {
