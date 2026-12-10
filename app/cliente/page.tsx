@@ -58,7 +58,10 @@ export default function ClientePage() {
       if (!response.ok) throw new Error("recibo");
       return (await response.json()).total;
     } catch {
-      if (reintentar) window.setTimeout(() => void registrar(p, false), 5000);
+      if (reintentar) {
+        await new Promise(resolve => window.setTimeout(resolve, 1000));
+        return registrar(p, false);
+      }
     }
   }
 
