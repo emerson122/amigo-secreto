@@ -4,6 +4,8 @@ import { useEffect, useState, useRef } from "react";
 import { descifrarPayload } from "@/lib/cripto";
 import { PayloadCliente } from "@/lib/types";
 
+import { claveRecibo } from "@/lib/recibo";
+
 type Estado = "cargando" | "valido" | "error" | "revelado";
 
 export default function ClientePage() {
@@ -13,6 +15,8 @@ export default function ClientePage() {
   const [presionando, setPresionando] = useState(false);
   const [progreso, setProgreso] = useState(0);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [falloRecibo, setFalloRecibo] = useState(false);
+  const tokenRef = useRef("");
   const notificado = useRef(false);
 
   useEffect(() => {
@@ -39,22 +43,40 @@ export default function ClientePage() {
       return;
     }
 
+    tokenRef.current = data;
     setPayload(decrypted);
     setEstado("valido");
   }, []);
 
+  async function registrar(p: PayloadCliente): Promise<number | undefined> {
+    setFalloRecibo(false);
+    try {
+      const clave = await claveRecibo(tokenRef.current);
+      const response = await fetch("/api/aperturas", {
+        method: "POST", headers: { "Content-Type": "application/json" }, keepalive: true, signal: AbortSignal.timeout(8000),
+        body: JSON.stringify({ sorteo: p.sorteoId ?? "anterior", clave }),
+      });
+      if (!response.ok) throw new Error("recibo");
+      return (await response.json()).total;
+    } catch {
+      setFalloRecibo(true);
+    }
+  }
+
   const enviarNotificacion = async (p: PayloadCliente) => {
     if (notificado.current) return;
     notificado.current = true;
+    const total = await registrar(p);
     try {
       await fetch("/api/notify", {
+        keepalive: true,
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           participanteNombre: p.dadorNombre,
           dadorId: p.dadorId,
-          totalParticipantes: 0,
-          totalAbiertos: 0,
+          totalParticipantes: p.totalParticipantes ?? 0,
+          totalAbiertos: total ?? -1,
           userAgent: navigator.userAgent,
         }),
       });
@@ -141,6 +163,11 @@ export default function ClientePage() {
           )}
         </div>
 
+        {falloRecibo && payload && (
+          <button onClick={() => void registrar(payload)} className="text-xs text-amber-300 underline">
+            No se confirmó tu apertura. Reintentar
+          </button>
+        )}
         {/* Gift card */}
         <div className="relative w-72 h-72">
           {/* Base: always the gift */}
