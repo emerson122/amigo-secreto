@@ -51,6 +51,7 @@ export default function AdminPage() {
 
   // Results
   const [resultados, setResultados] = useState<Resultado[]>([]);
+  const [mostrarAsignaciones, setMostrarAsignaciones] = useState(false);
   const [estadoJuego, setEstadoJuego] = useState<EstadoJuego | null>(null);
   const [copiado, setCopiado] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -173,6 +174,7 @@ export default function AdminPage() {
       creado: new Date().toISOString(),
     };
 
+    setMostrarAsignaciones(false);
     setResultados(resultadosCompletos);
     setEstadoJuego(estado);
     setPaso("resultado");
@@ -198,6 +200,7 @@ export default function AdminPage() {
       setConfig(estado.config);
       setParticipantes(estado.participantes);
       setForzadas(estado.asignacionesForzadas);
+      setMostrarAsignaciones(false);
       setResultados(estado.resultados);
       setEstadoJuego(estado);
       setPaso("resultado");
@@ -603,7 +606,16 @@ export default function AdminPage() {
           <div className="space-y-5">
             <div className="flex items-start justify-between gap-3 flex-wrap">
               <SectionTitle icon="📋" title="Resultados" subtitle={`${abiertos}/${resultados.length} abiertos`} />
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  aria-pressed={mostrarAsignaciones}
+                  aria-label="Ver asignaciones"
+                  onClick={() => setMostrarAsignaciones(visible => !visible)}
+                  className="text-xs px-3 py-2 border border-white/20 rounded-xl hover:border-amber-400/50 hover:text-amber-400 transition-colors"
+                >
+                  <span aria-hidden="true">👁️</span> {mostrarAsignaciones ? "Ocultar asignaciones" : "Ver asignaciones"}
+                </button>
                 <button onClick={realizarSorteoHandler} className="text-xs px-3 py-2 border border-white/20 rounded-xl hover:border-amber-400/50 hover:text-amber-400 transition-colors">🔄 Re-sortear</button>
                 <button onClick={descargarJSON} className="text-xs px-3 py-2 bg-amber-400 text-black font-bold rounded-xl hover:bg-amber-300 transition-colors">💾 Guardar JSON</button>
               </div>
@@ -635,7 +647,7 @@ export default function AdminPage() {
                   </div>
                   <div className="space-y-2">
                     {lista.map((r) => (
-                      <ResultadoRow key={r.dadorId} r={r} copiado={copiado} onCopiar={copiarLink} />
+                      <ResultadoRow key={r.dadorId} r={r} mostrarAsignacion={mostrarAsignaciones} copiado={copiado} onCopiar={copiarLink} />
                     ))}
                   </div>
                 </div>
@@ -643,7 +655,7 @@ export default function AdminPage() {
             ) : (
               <div className="space-y-2">
                 {resultados.map((r) => (
-                  <ResultadoRow key={r.dadorId} r={r} copiado={copiado} onCopiar={copiarLink} />
+                  <ResultadoRow key={r.dadorId} r={r} mostrarAsignacion={mostrarAsignaciones} copiado={copiado} onCopiar={copiarLink} />
                 ))}
               </div>
             )}
@@ -696,10 +708,12 @@ function ParticipanteRow({
 
 function ResultadoRow({
   r,
+  mostrarAsignacion,
   copiado,
   onCopiar,
 }: {
   r: Resultado;
+  mostrarAsignacion: boolean;
   copiado: string | null;
   onCopiar: (link: string, id: string) => void;
 }) {
@@ -711,6 +725,9 @@ function ResultadoRow({
         </div>
         <div>
           <p className="font-medium text-base">{r.dadorNombre}</p>
+          {mostrarAsignacion && (
+            <p className="text-sm text-amber-200">Le regala a {r.receptorNombre}</p>
+          )}
           {r.abierto && r.ultimoAcceso && (
             <p className="text-xs text-white/30">{new Date(r.ultimoAcceso).toLocaleString("es-HN")}</p>
           )}
