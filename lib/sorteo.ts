@@ -1,5 +1,4 @@
-import { Participante, AsignacionForzada, Resultado } from "./types";
-import { v4 as uuidv4 } from "uuid";
+import type { Participante, AsignacionForzada, Resultado } from "./types";
 
 /**
  * Fisher-Yates shuffle
@@ -37,7 +36,7 @@ export interface ResultadoSorteo {
 }
 
 /**
- * Main draw algorithm using backtracking.
+ * Draw a random cycle, or search for a draw respecting group and forced assignments.
  * Returns a map of dadorId -> receptorId.
  */
 export function realizarSorteo(
@@ -47,6 +46,10 @@ export function realizarSorteo(
 ): ResultadoSorteo {
   const ids = participantes.map((p) => p.id);
   const byId = new Map(participantes.map((p) => [p.id, p]));
+
+  const fijas = new Map<string, string>();
+  const receptoresFijos = new Set<string>();
+  let paresFijos = 0;
 
   // Validate forced assignments first
   for (const f of forzadas) {
@@ -73,24 +76,32 @@ export function realizarSorteo(
         error: `Conflicto: ${dador.nombre} no puede regalarse a sí mismo.`,
       };
     }
+    if (fijas.has(dador.id) || receptoresFijos.has(receptor.id)) {
+      return {
+        asignaciones: new Map(),
+        exito: false,
+        error: "Cada persona solo puede dar y recibir un regalo en las asignaciones forzadas.",
+      };
+    }
+    if (fijas.get(receptor.id) === dador.id) paresFijos++;
+    fijas.set(dador.id, receptor.id);
+    receptoresFijos.add(receptor.id);
   }
 
-  for (let intento = 0; intento < maxIntentos; intento++) {
+  if (ids.length >= 2 && !forzadas.length && !participantes.some(p => p.grupo)) {
+    const orden = shuffle(ids);
     const asignaciones = new Map<string, string>();
-    const asignados = new Set<string>(); // receptores ya ocupados
+    orden.forEach((id, i) => asignaciones.set(id, orden[(i + 1) % orden.length]));
+    return { asignaciones, exito: true };
+  }
+
+  let mejor: Map<string, string> | undefined;
+  let minimoPares = Infinity;
+  for (let intento = 0; intento < maxIntentos; intento++) {
+    const asignaciones = new Map(fijas);
+    const asignados = new Set(receptoresFijos);
+    let pares = paresFijos;
     let valido = true;
-
-    // Apply forced assignments first
-    for (const f of forzadas) {
-      if (asignados.has(f.receptorId)) {
-        valido = false;
-        break;
-      }
-      asignaciones.set(f.dadorId, f.receptorId);
-      asignados.add(f.receptorId);
-    }
-
-    if (!valido) continue;
 
     // Shuffle remaining dadores (those not already assigned by force)
     const dadoresLibres = shuffle(
@@ -112,15 +123,20 @@ export function realizarSorteo(
         break;
       }
 
-      const elegido = candidatos[0];
+      const elegido = candidatos.find(id => asignaciones.get(id) !== dadorId) ?? candidatos[0];
+      if (asignaciones.get(elegido) === dadorId) pares++;
       asignaciones.set(dadorId, elegido);
       asignados.add(elegido);
     }
 
-    if (valido && asignaciones.size === participantes.length) {
-      return { asignaciones, exito: true };
+    if (valido && asignaciones.size === participantes.length && pares < minimoPares) {
+      if (pares === paresFijos || ids.length === 2) return { asignaciones, exito: true };
+      mejor = asignaciones;
+      minimoPares = pares;
     }
   }
+
+  if (mejor) return { asignaciones: mejor, exito: true };
 
   return {
     asignaciones: new Map(),
