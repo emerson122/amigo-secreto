@@ -24,11 +24,26 @@ export async function seguimientoActual(body: Consulta, headers: Record<string, 
   const store = headers["x-vercel-blob-store-id"];
   const url = `https://${store}.private.blob.vercel-storage.com/${path}?cache=0`;
   for (let intento = 0; intento < 8; intento++) {
+    // Use the Blob API version for conditional writes; the download's HTTP ETag
+    // can have a different representation. Read metadata before the fresh body.
+    let version: string | undefined;
+    if (clave && !administrador) {
+      const metadata = await fetch(`https://vercel.com/api/blob?${new URLSearchParams({ url: path })}`, {
+        headers, cache: "no-store",
+      });
+      if (metadata.ok) {
+        const head = await metadata.json();
+        if (typeof head.etag !== "string" || !head.etag) throw new Error("versión no disponible");
+        version = head.etag;
+      } else if (metadata.status === 404) {
+        return error("El seguimiento de este sorteo no está disponible.", 410);
+      } else {
+        throw new Error("metadatos no disponibles");
+      }
+    }
     const lectura = await fetch(url, { headers: { authorization: headers.authorization }, cache: "no-store" });
     if (!lectura.ok && lectura.status !== 404) throw new Error("lectura");
     let registro: Registro | null = lectura.ok ? await lectura.json() : null;
-    const etag = lectura.headers.get("etag");
-    if (lectura.ok && !etag) throw new Error("versión no disponible");
     if (administrador) {
       if (registro?.sorteo === sorteo) return Response.json({ ok: true });
       registro = { sorteo, aperturas: Object.fromEntries(claves!.map(k => [k, null])) };
@@ -45,12 +60,15 @@ export async function seguimientoActual(body: Consulta, headers: Record<string, 
     const escritura = await fetch(`https://vercel.com/api/blob/?${new URLSearchParams({ pathname: path })}`, {
       method: "PUT", cache: "no-store", headers: { ...headers, "x-vercel-blob-access": "private",
         "x-add-random-suffix": "0", "x-content-type": "application/json",
-        "x-allow-overwrite": administrador || etag ? "1" : "0", ...(!administrador && etag ? { "x-if-match": etag } : {}) },
+        "x-allow-overwrite": "1", ...(version ? { "x-if-match": version } : {}) },
       body: JSON.stringify(registro),
     });
     if (escritura.ok) return Response.json({ ok: true, total: Object.values(registro.aperturas).filter(Boolean).length });
     const detalle = await escritura.json().catch(() => ({}));
-    if (escritura.status !== 412 && escritura.status !== 409 && detalle.error?.code !== "precondition_failed") throw new Error("escritura");
+    if (escritura.status !== 412 && escritura.status !== 409 && detalle.error?.code !== "precondition_failed") {
+      console.error("Blob: escritura de apertura rechazada", escritura.status, detalle.error?.code);
+      throw new Error("escritura");
+    }
     await new Promise(resolve => setTimeout(resolve, 20 + Math.random() * 80));
   }
   return error("Hay varias aperturas simultáneas. Reintenta en un momento.", 503);
